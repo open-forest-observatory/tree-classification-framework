@@ -38,6 +38,11 @@ def parse_args():
         type=Path,
         help="Path where the tree tops with the additional classification attributes will be written out. Only needed if --input-tree-tops-file is provided.",
     )
+    parser.add_argument(
+        "--check-for-missing-crowns",
+        action="store_true",
+        help="Raise an error if any predictions correspond to crown IDs that are not present in the input tree crowns file.",
+    )
 
     args = parser.parse_args()
     return args
@@ -86,6 +91,7 @@ def assign_predictions_to_trees(
     output_tree_crowns_file: Path,
     input_tree_tops_file: Path | None = None,
     output_tree_tops_file: Path | None = None,
+    check_for_missing_crowns: bool = False,
 ):
     """Aggregate image-level predictions to per-tree predictions and add them to the crowns and tree tops
 
@@ -96,6 +102,10 @@ def assign_predictions_to_trees(
         output_tree_crowns_file (Path): Path where the tree crowns with the additional classification attributes will be written out
         input_tree_tops_file (Path): Path to the detected tree tops, which seeded the crowns
         output_tree_tops_file (Path): Path where the tree tops with the additional classification attributes will be written out
+        check_for_missing_crowns (bool): If true, ensure every prediction maps to a crown and error otherwise. Defaults to False.
+
+    Raises:
+        ValueError: if check_for_missing_crowns is true and some predictions do not have a crown.
     """
     # Open the prediction results which contains one class per chip
     with open(image_level_predictions_file, "r") as f:
@@ -123,6 +133,18 @@ def assign_predictions_to_trees(
     # Therefore, the predictions can be easily merged into the crowns by the `unique_ID`
     detected_tree_crowns = gpd.read_file(input_tree_crowns_file)
     detected_tree_crowns["unique_ID"] = detected_tree_crowns["unique_ID"].astype(str)
+
+    if check_for_missing_crowns and (
+        missing_crowns := (
+            set(prediction_per_tree["unique_ID"].unique())
+            - set(detected_tree_crowns["unique_ID"].unique())
+        )
+    ):
+        raise ValueError(
+            "Predictions were generated for crowns which do not exist. "
+            f"The IDs are as follows: {missing_crowns}"
+        )
+
     detected_tree_crowns = detected_tree_crowns.merge(
         prediction_per_tree, on="unique_ID", how="left"
     )
@@ -170,7 +192,7 @@ def assign_predictions_to_trees(
     prediction_per_tree.unique_ID = prediction_per_tree.unique_ID.map(
         crown_to_tree_top_mapping
     )
-    # Drop predictions that could not be mapped to a tree top
+    # Error if there are predictions that could not be mapped to a tree top
     unmapped = prediction_per_tree.unique_ID.isna()
     if unmapped.any():
         raise ValueError(
