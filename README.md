@@ -16,6 +16,7 @@ To install you must have `poetry` and `conda` installed. Then run the following 
 
 ```
 conda create -n tree-classification-framework python=3.12
+conda activate tree-classification-framework
 poetry install
 ```
 In the future, use the created conda environment for all operations.
@@ -45,7 +46,7 @@ The specific organization is listed below. Unless otherwise stated, within each 
 
 ## Scripts
 ### `chip_images.py`
-[Geograypher](https://github.com/open-forest-observatory/geograypher) produces rendered masks per input image that identify the extent of each tree using a unique numerical ID. The goal of this step is to use these masks and the raw images to create a separate image for each view of each tree. This step optionally masks the non-focal tree content of the image with a solid color.
+[Geograypher](https://github.com/open-forest-observatory/geograypher) produces rendered masks per input image that identify the extent of each tree using a unique numerical ID. The goal of this step is to use these masks and the raw images to create a separate image for each view of each tree. This step optionally masks the non-focal tree content of the image with a solid color. By default, square chips are saved with the content centered, but rectangular tight crops can be saved instead.
 
 An example command using the example data is below.
 ```
