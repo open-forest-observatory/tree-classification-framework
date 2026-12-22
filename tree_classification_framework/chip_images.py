@@ -46,6 +46,8 @@ IMAGE_RES_SUFFICIENT_SIZE = 250
 N_CHIPS_PER_TREE = 10
 # Polygons smaller than this fraction of the largest polygon with the same ID are removed
 FRAC_OF_MAX_SIZE = 0.5
+# Whether all chips should be square, by adding background to the smaller dimension
+PAD_TO_SQUARE = True
 
 
 def extract_shapes_from_mask(
@@ -134,6 +136,7 @@ def save_chips(
     mask_buffer_pixels: int = MASK_BUFFER_PIXELS,
     background_value: tuple = BACKGROUND_VALUE,
     bbox_padding_ratio: float = BBOX_PADDING_RATIO,
+    pad_to_square: bool = PAD_TO_SQUARE,
 ):
     """
     Use the vector representation of the rendered mask to chip and save one image per tree.
@@ -156,6 +159,11 @@ def save_chips(
         The RGB color to use for the background if masking is applied. Defaults to BACKGROUND_VALUE.
     bbox_padding_ratio: (float, optional):
         The bounding box is this fraction larger on each edge than the mask that produces it. Defaults to BBOX_PADDING_RATIO.
+    pad_to_square: (bool, optional)
+        Enforce that crops are square by extending the shorter dimension of the bounding box to
+        match the long one. Where a box extends past the edge of the image, the area outside the
+        image is filled with background_value, regardless of mask_background. Defaults to
+        PAD_TO_SQUARE.
 
     Raises:
         ValueError: If values in the mask image are not included in the IDs_to_labels keys, meaning they cannot be remapped
@@ -198,6 +206,13 @@ def save_chips(
     pad_width = width * bbox_padding_ratio
     pad_height = height * bbox_padding_ratio
 
+    if pad_to_square:
+        # For each shape, grow the padding on the shorter dimension so that the padded extent in
+        # both dimensions matches the larger of the two padded extents
+        padded_side = np.maximum(width + 2 * pad_width, height + 2 * pad_height)
+        pad_width = (padded_side - width) / 2
+        pad_height = (padded_side - height) / 2
+
     # padded coords for cropping
     left = minx - pad_width - mask_buffer_pixels
     top = miny - pad_height - mask_buffer_pixels
@@ -207,11 +222,47 @@ def save_chips(
     # image shape (rows=height, cols=width)
     img_h, img_w = img_array.shape[:2]
 
-    # integer pixel coordinates, clamped to image bounds
-    shapes_gdf["crop_minx"] = np.maximum(0, np.floor(left)).astype(int)
-    shapes_gdf["crop_miny"] = np.maximum(0, np.floor(top)).astype(int)
-    shapes_gdf["crop_maxx"] = np.minimum(img_w, np.ceil(right)).astype(int)
-    shapes_gdf["crop_maxy"] = np.minimum(img_h, np.ceil(bottom)).astype(int)
+    if pad_to_square:
+        # Compute a single integer side length per shape and derive both axes from it, so that
+        # rounding cannot make one dimension a pixel longer than the other
+        side = np.ceil(np.maximum(right - left, bottom - top)).astype(int)
+        shapes_gdf["crop_minx"] = np.floor((left + right) / 2 - side / 2).astype(int)
+        shapes_gdf["crop_miny"] = np.floor((top + bottom) / 2 - side / 2).astype(int)
+        shapes_gdf["crop_maxx"] = shapes_gdf["crop_minx"] + side
+        shapes_gdf["crop_maxy"] = shapes_gdf["crop_miny"] + side
+
+        # These crops may extend past the edge of the image. Rather than clamping them, which would
+        # make them non-square, pad the image on all sides with the background value by the largest
+        # amount any crop overhangs. The crop coordinates stay in original image coordinates, and
+        # are shifted by this margin only when indexing into the padded image.
+        image_margin = int(
+            max(
+                0,
+                -shapes_gdf["crop_minx"].min(),
+                -shapes_gdf["crop_miny"].min(),
+                shapes_gdf["crop_maxx"].max() - img_w,
+                shapes_gdf["crop_maxy"].max() - img_h,
+            )
+        )
+        if image_margin > 0:
+            padded_img_array = np.empty(
+                (img_h + 2 * image_margin, img_w + 2 * image_margin)
+                + img_array.shape[2:],
+                dtype=img_array.dtype,
+            )
+            padded_img_array[:] = np.array(background_value, dtype=img_array.dtype)
+            padded_img_array[
+                image_margin : image_margin + img_h, image_margin : image_margin + img_w
+            ] = img_array
+            img_array = padded_img_array
+    else:
+        # integer pixel coordinates, clamped to image bounds
+        shapes_gdf["crop_minx"] = np.maximum(0, np.floor(left)).astype(int)
+        shapes_gdf["crop_miny"] = np.maximum(0, np.floor(top)).astype(int)
+        shapes_gdf["crop_maxx"] = np.minimum(img_w, np.ceil(right)).astype(int)
+        shapes_gdf["crop_maxy"] = np.minimum(img_h, np.ceil(bottom)).astype(int)
+        # No padding was applied to the image
+        image_margin = 0
 
     # Buffering is only required if we're masking the background, but it's best to do it upfront
     # rather than on each iteration.
@@ -225,9 +276,10 @@ def save_chips(
     # iterate over ids and save out each chip
     for _, row in shapes_gdf.iterrows():
 
-        # extract crop
+        # extract crop, shifting from original image coordinates into the (possibly) padded image
         crop = img_array[
-            row.crop_miny : row.crop_maxy, row.crop_minx : row.crop_maxx
+            row.crop_miny + image_margin : row.crop_maxy + image_margin,
+            row.crop_minx + image_margin : row.crop_maxx + image_margin,
         ].copy()
 
         # Apply background masking if enabled
@@ -327,6 +379,7 @@ def process_folder(
     bbox_padding_ratio: float = BBOX_PADDING_RATIO,
     n_chips_per_tree: int = N_CHIPS_PER_TREE,
     frac_of_max_size: float = FRAC_OF_MAX_SIZE,
+    pad_to_square: bool = PAD_TO_SQUARE,
 ) -> None:
     """
     Chip every image in a folder based on a folder of mask images with a parallel structure, writing
@@ -457,6 +510,7 @@ def process_folder(
         mask_buffer_pixels=mask_buffer_pixels,
         background_value=background_value,
         bbox_padding_ratio=bbox_padding_ratio,
+        pad_to_square=pad_to_square,
     )
     # Build args for parallel save_chips calls, using the fact that the images, shapes, and output
     # folders all have the same structure
@@ -561,6 +615,12 @@ def parse_args():
         default=FRAC_OF_MAX_SIZE,
         help="Remove polygons with an area less than or equal to this fraction of the largest polygon with the same ID (default: %(default)s).",
     )
+    parser.add_argument(
+        "--pad-to-square",
+        default=PAD_TO_SQUARE,
+        action=BooleanOptionalAction,
+        help="Make every chip square by adding pixels to extend the shorter dimension to match the longer dimension. Where a chip extends past the edge of the image, that area is filled with the background value (default: %(default)s).",
+    )
 
     args = parser.parse_args()
     return args
@@ -585,4 +645,5 @@ if __name__ == "__main__":
         bbox_padding_ratio=args.bbox_padding_ratio,
         n_chips_per_tree=args.n_chips_per_tree,
         frac_of_max_size=args.frac_of_max_size,
+        pad_to_square=args.pad_to_square,
     )
