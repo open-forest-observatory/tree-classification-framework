@@ -160,9 +160,10 @@ def save_chips(
     bbox_padding_ratio: (float, optional):
         The bounding box is this fraction larger on each edge than the mask that produces it. Defaults to BBOX_PADDING_RATIO.
     pad_to_square: (bool, optional)
-        Enforce that bounding boxes are square. Where a box extends past the edge of the image, the
-        area outside the image is filled with background_value, regardless of mask_background.
-        Defaults to PAD_TO_SQUARE.
+        Enforce that crops are square by extending the shorter dimension of the bounding box to
+        match the long one. Where a box extends past the edge of the image, the area outside the
+        image is filled with background_value, regardless of mask_background. Defaults to
+        PAD_TO_SQUARE.
 
     Raises:
         ValueError: If values in the mask image are not included in the IDs_to_labels keys, meaning they cannot be remapped
@@ -618,7 +619,7 @@ def parse_args():
         "--pad-to-square",
         default=PAD_TO_SQUARE,
         action=BooleanOptionalAction,
-        help="Make every chip square by padding the shorter dimension. Where a chip extends past the edge of the image, that area is filled with the background value (default: %(default)s).",
+        help="Make every chip square by adding pixels to extend the shorter dimension to match the longer dimension. Where a chip extends past the edge of the image, that area is filled with the background value (default: %(default)s).",
     )
 
     args = parser.parse_args()
