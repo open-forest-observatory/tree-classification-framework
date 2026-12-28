@@ -73,7 +73,7 @@ python tree_classification_framework/reorganize_chips.py \
 
 
 ### `compute_summary_statistics.py`
-The reorganization step creates a folder of images formatted based on the [ImageFolder](https://docs.pytorch.org/vision/main/generated/torchvision.datasets.ImageFolder.html) structure. This script computes several attributes that are helpful for downstream model training: the channel-wise mean and standard deviation, the number of classes, and their names. In most cases this script should be called on the training fold of the dataset.
+The reorganization step creates a folder of images formatted based on the [ImageFolder](https://docs.pytorch.org/vision/main/generated/torchvision.datasets.ImageFolder.html) structure. This script computes several attributes that are helpful for downstream model training: the channel-wise mean and standard deviation, the number of classes, and their names. In most cases this script should be called on the training fold of the dataset. The statistics can be computed from a random subset of the images with `--num-files`; the subset is the same on every run unless `--seed` is changed.
 
 An example command using the example data is below.
 ```
