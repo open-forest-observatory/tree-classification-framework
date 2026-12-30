@@ -55,8 +55,9 @@ def compute_summary_statistics(
     sums_of_squares = np.zeros(3)
     for file in tqdm(files):
         # Flatten to one row per pixel, since images can be different sizes. Converted to float
-        # because squaring the original 8-bit values would overflow.
-        pixels = np.reshape(imread(file), (-1, 3)).astype(np.float64)
+        # because squaring the original 8-bit values would overflow. Reading as RGB drops any alpha
+        # channel and expands grayscale images to three channels.
+        pixels = np.reshape(imread(file, mode="RGB"), (-1, 3)).astype(np.float64)
         n_pixels += len(pixels)
         sums += pixels.sum(axis=0)
         sums_of_squares += np.square(pixels).sum(axis=0)
