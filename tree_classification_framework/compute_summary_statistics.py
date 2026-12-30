@@ -5,14 +5,18 @@ from pathlib import Path
 
 import numpy as np
 from imageio.v3 import imread
-from numpy.random import choice
 from tqdm import tqdm
 
 
 def compute_summary_statistics(
-    dataset_folder: Path | str, extension: str = "", num_files: int | None = None
+    dataset_folder: Path | str,
+    extension: str = "",
+    num_files: int | None = None,
+    seed: int = 0,
 ) -> tuple[list, list]:
     """Compute the channel-wise mean and standard deviation of a folder of images
+
+    Only one image is held in memory at a time.
 
     Args:
         dataset_folder (Path | str):
@@ -22,12 +26,18 @@ def compute_summary_statistics(
         num_files (int, optional):
             Subset the images to this number of random files for computational tractability. If
             unset, all images will be used. Defaults to None.
+        seed (int, optional):
+            Seed for choosing the random files, so repeated runs on the same images give the same
+            result. Defaults to 0.
 
     Returns:
         list: channel-wise means
         list: channel-wise standard deviations
     """
-    files = [x for x in Path(dataset_folder).rglob("*" + extension) if x.is_file()]
+    # Sorted because the order files are listed in can vary, which would change which are sampled
+    files = sorted(
+        x for x in Path(dataset_folder).rglob("*" + extension) if x.is_file()
+    )
 
     if len(files) == 0:
         raise ValueError(
@@ -35,18 +45,29 @@ def compute_summary_statistics(
             + ("" if extension == "" else f" with extension {extension}")
         )
 
-    if num_files is not None:
-        files = choice(files, min(num_files, len(files)))
+    if num_files is not None and num_files < len(files):
+        rng = np.random.default_rng(seed)
+        files = [files[i] for i in rng.choice(len(files), num_files, replace=False)]
 
-    imgs = [imread(x) for x in tqdm(files)]
-    # Deal with different size images
-    imgs = [np.reshape(img, (-1, 3)) for img in imgs]
-    imgs = np.concatenate(imgs, axis=0)  # Concatenate vertically
+    # Accumulate the sums one image at a time, rather than loading every image at once
+    n_pixels = 0
+    sums = np.zeros(3)
+    sums_of_squares = np.zeros(3)
+    for file in tqdm(files):
+        # Flatten to one row per pixel, since images can be different sizes. Converted to float
+        # because squaring the original 8-bit values would overflow. Reading as RGB drops any alpha
+        # channel and expands grayscale images to three channels.
+        pixels = np.reshape(imread(file, mode="RGB"), (-1, 3)).astype(np.float64)
+        n_pixels += len(pixels)
+        sums += pixels.sum(axis=0)
+        sums_of_squares += np.square(pixels).sum(axis=0)
 
-    means = np.mean(imgs, axis=0).tolist()
-    stds = np.std(imgs, axis=0).tolist()
+    means = sums / n_pixels
+    # Rounding error could make the variance of a constant channel slightly negative
+    variances = np.maximum(sums_of_squares / n_pixels - np.square(means), 0)
+    stds = np.sqrt(variances)
 
-    return means, stds
+    return means.tolist(), stds.tolist()
 
 
 def main(
@@ -54,6 +75,7 @@ def main(
     extension: str = "",
     num_files: int | None = None,
     output_file: Path | None = None,
+    seed: int = 0,
 ):
     """Compute the channel-wise summary statistics and class names and the number thereof.
 
@@ -66,6 +88,8 @@ def main(
             see `compute_summary_statistics
         output_file (Path, optional)
             if provided, write the summary statistics to this file. Otherwise they are printed. Defaults to None.
+        seed (int, optional):
+            see `compute_summary_statistics
 
     Writes to a file or prints to stdout the summary as a json-formatted string
     """
@@ -74,7 +98,7 @@ def main(
     n_classes = len(classes)
 
     means, stds = compute_summary_statistics(
-        dataset_folder, extension=extension, num_files=num_files
+        dataset_folder, extension=extension, num_files=num_files, seed=seed
     )
 
     output_dict = {
@@ -118,6 +142,12 @@ def parse_args():
         type=Path,
         help="If provided, write the results to this .json file rather than printing them.",
     )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="Seed for choosing the random files. (default: %(default)s)",
+        default=0,
+    )
     args = parser.parse_args()
     return args
 
@@ -125,4 +155,6 @@ def parse_args():
 if __name__ == "__main__":
     args = parse_args()
 
-    main(args.dataset_folder, args.extension, args.num_files, args.output_file)
+    main(
+        args.dataset_folder, args.extension, args.num_files, args.output_file, args.seed
+    )
